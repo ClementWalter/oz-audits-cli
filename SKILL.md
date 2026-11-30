@@ -33,8 +33,10 @@ URL copied from the browser (query string, `#fragment` and trailing slash are
 ignored).
 
 To list an audit's issues, run `oz-audits links /<org>/<audit-slug>/issues`: it
-prints every issue path (`/<org>/<audit-slug>/issue/<issue-slug>`). The audit
-root only links its sections. Do not scrape `oz-audits html` for issue paths.
+prints one `text<TAB>href` line per link, each href whole, so
+`| cut -f2 | grep /issue/ | sort -u` gives every issue path
+(`/<org>/<audit-slug>/issue/<issue-slug>`). The audit root only links its
+sections. Do not scrape `oz-audits html` for issue paths.
 
 ## Authentication
 
@@ -83,12 +85,15 @@ the website session; use `ls` to check access.
 ## Output conventions
 
 - stdout carries data only: page text (`read`, `ls`), raw HTML (`html`),
-  matching lines (`search`), link tables (`ls`, `links`), and the
+  matching lines (`search`), links (`ls`, `links`), and the
   `auth-status` / `auth-sync` line or JSON.
 - Status, confirmations and errors go to stderr, so `oz-audits read … > a.txt`
   captures the page alone.
-- `auth-status --json` and `auth-sync` print JSON; the page commands print text
-  (there is no `--json` on them, the site renders free-form text).
+- `ls` and `links` print one `text<TAB>href` line per link, hrefs never cut;
+  `--json` prints a list of `{text, href}` (on `ls`, links only, no page text)
+  and `--pretty` a `rich` table for a human at a terminal.
+- `auth-status --json` and `auth-sync` print JSON; `read`, `search` and `html`
+  print text (the site renders free-form text).
 - `-o FILE` on `read` / `html` writes the file and reports the path on stderr.
 
 ## Commands
@@ -107,6 +112,8 @@ oz-audits read /<org>/some-audit-id -o audit.txt
 
 # List an audit's issues (every /<org>/<audit-slug>/issue/<issue-slug> path)
 oz-audits links /<org>/<audit-slug>/issues
+oz-audits links /<org>/<audit-slug>/issues | cut -f2 | grep /issue/ | sort -u
+oz-audits links /<org>/<audit-slug>/issues --json
 
 # Search page content for a keyword
 oz-audits search /<org> "critical"

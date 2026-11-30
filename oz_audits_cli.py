@@ -478,16 +478,52 @@ def _links_table(title: str, text_header: str, href_header: str, links: list[dic
     return table
 
 
-@cli.command(name="ls", epilog="\b\nExamples:\n  oz-audits ls\n  oz-audits ls --wait 12000")
+def _links_lines(links: list[dict]) -> str:
+    """One `text<TAB>href` line per link: no table, so no console width can cut an href."""
+    return "\n".join(f"{link['text']}\t{link['href']}" for link in links)
+
+
+def _echo_links(title: str, text_header: str, href_header: str, links: list[dict], fmt: str) -> None:
+    """Print links as plain lines (default), JSON, or a `rich` table for a human."""
+    if fmt == "json":
+        click.echo(json.dumps(links, ensure_ascii=False))
+    elif fmt == "pretty":
+        # crop=False: a piped or 80-column console must soft-wrap, never truncate.
+        out.print(_links_table(title, text_header, href_header, links), crop=False)
+    else:
+        click.echo(_links_lines(links))
+
+
+def _links_format(as_json: bool, pretty: bool) -> str:
+    if as_json and pretty:
+        raise click.UsageError("Pass either --json or --pretty, not both.")
+    return "json" if as_json else "pretty" if pretty else "text"
+
+
+_json_option = click.option("--json", "as_json", is_flag=True, help="Print the links as a JSON list of {text, href}.")
+_pretty_option = click.option("--pretty", is_flag=True, help="Print a rich table for a human at a terminal.")
+
+
+@cli.command(name="ls", epilog="\b\nExamples:\n  oz-audits ls\n  oz-audits ls --json\n  oz-audits ls --pretty --wait 12000")
 @click.option("--wait", "-w", default=8000, help="Wait ms for JS render.")
-def list_audits(wait: int):
-    """List available audits on your organization's project page."""
+@_json_option
+@_pretty_option
+def list_audits(wait: int, as_json: bool, pretty: bool):
+    """List available audits on your organization's project page.
+
+    Prints one `title<TAB>path` line per link, then the page text; --json
+    prints only the links.
+    """
+    fmt = _links_format(as_json, pretty)
     config = load_config()
     org = _require_org(config)
     result = with_session(config, lambda cookie: fetch_page(cookie, f"/{org}", wait_ms=wait))
 
+    if fmt == "json":
+        _echo_links("Audit Links", "Title", "Path", result["links"], fmt)
+        return
     if result["links"]:
-        out.print(_links_table("Audit Links", "Title", "Path", result["links"]))
+        _echo_links("Audit Links", "Title", "Path", result["links"], fmt)
 
     text = result["text"]
     click.echo(text[:5000])
@@ -542,27 +578,31 @@ def html(path: str, output: str | None, wait: int):
         click.echo(result["html"])
 
 
-@cli.command(epilog="\b\nExamples:\n  oz-audits links /your-org/your-audit/issues\n  oz-audits links https://audits.openzeppelin.com/your-org/your-audit/issues\n  oz-audits links /your-org")
+@cli.command(epilog="\b\nExamples:\n  oz-audits links /your-org/your-audit/issues\n  oz-audits links /your-org/your-audit/issues | cut -f2 | grep /issue/\n  oz-audits links https://audits.openzeppelin.com/your-org/your-audit/issues --json\n  oz-audits links /your-org --pretty")
 @click.argument("path")
 @click.option("--wait", "-w", default=8000, help="Wait ms for JS render.")
-def links(path: str, wait: int):
+@_json_option
+@_pretty_option
+def links(path: str, wait: int, as_json: bool, pretty: bool):
     """List all internal links on a page, e.g. an audit's issue paths.
 
-    On /<org>/<audit-slug>/issues the table lists every issue path
+    Prints one `text<TAB>href` line per link, each href whole. On
+    /<org>/<audit-slug>/issues that lists every issue path
     /<org>/<audit-slug>/issue/<issue-slug>, ready for `read`, `submit`,
     `edit` or `remove`; the audit root itself only links its sections.
     PATH is a site path or the full URL.
     """
+    fmt = _links_format(as_json, pretty)
     path = _site_path(path)
 
     result = with_session(load_config(), lambda cookie: fetch_page(cookie, path, wait_ms=wait))
     found = result["links"]
 
-    if not found:
+    if not found and fmt != "json":
         console.print("[yellow]No internal links found on this page.[/yellow]")
         return
 
-    out.print(_links_table(f"Links on {path}", "Text", "Href", found))
+    _echo_links(f"Links on {path}", "Text", "Href", found, fmt)
 
 
 @cli.command(epilog="\b\nExamples:\n  oz-audits search /your-org/your-audit \"critical\"")

@@ -71,5 +71,34 @@ def test_off_site_or_relative_href_is_dropped(href):
     assert cli._internal_links([{"text": "x", "href": href}]) == []
 
 
+LONG_ISSUE = "/your-org/your-org-31-some-long-audit-slug/issue/indefinite-stall-of-a-fairly-long-issue-title-1a2b3c4d"
+
+
+def test_pretty_table_keeps_an_href_wider_than_the_console_whole():
+    links = [{"text": "M-01 Indefinite stall of a fairly long issue title", "href": LONG_ISSUE}]
+    console = Console(width=80, record=True)
+    console.print(cli._links_table("Links", "Text", "Href", links), crop=False)
+    assert LONG_ISSUE in console.export_text().replace("\n", "")
+
+
+def test_default_output_is_one_tab_separated_line_per_link():
+    links = [{"text": "M-01 Issue", "href": LONG_ISSUE}, {"text": "Audits", "href": "/your-org"}]
+    assert cli._links_lines(links) == f"M-01 Issue\t{LONG_ISSUE}\nAudits\t/your-org"
+
+
+def test_json_and_pretty_together_is_a_usage_error():
+    with pytest.raises(cli.click.UsageError):
+        cli._links_format(as_json=True, pretty=True)
+
+
+def test_links_json_prints_every_link_whole(monkeypatch):
+    from click.testing import CliRunner
+
+    monkeypatch.setattr(cli, "load_config", lambda: {"org": "your-org"})
+    monkeypatch.setattr(cli, "with_session", lambda config, fn: {"links": [{"text": "M-01", "href": LONG_ISSUE}]})
+    result = CliRunner().invoke(cli.cli, ["links", "/your-org/your-audit/issues", "--json"])
+    assert result.output.strip() == f'[{{"text": "M-01", "href": "{LONG_ISSUE}"}}]'
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))
