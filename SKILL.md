@@ -198,8 +198,9 @@ oz-audits submit /<org>/<audit-slug>/issue/<issue-slug> \
   with Chrome's session), or run `oz-audits login --browser chrome`.
 - `This page couldn’t load` with a valid session: not an auth problem. Check
   the audit path and open the same page in signed-in Chrome.
-- Missing Chrome produces an installation error; downloading Playwright
-  Chromium is unnecessary.
+- Missing Chrome produces an installation error naming the platform's install
+  step; downloading Playwright Chromium is unnecessary. On Linux the CLI runs
+  the `google-chrome` on `PATH` headless; no display is needed.
 - `submit` and `edit` send for real unless `--dry-run`; always preview first and
   show the user the screenshot. An issue that already has a response has no
   submit button: use `edit`, which the error names. `remove` asks for confirmation unless `-y`.

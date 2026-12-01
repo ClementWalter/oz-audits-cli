@@ -13,7 +13,8 @@ uv run claudine/scripts/link_clis.py   # links bin/oz-audits into ~/.local/bin
 ```
 
 `uv` resolves the dependencies on first run (PEP 723). Google Chrome must be
-installed.
+installed. On Linux the CLI launches the `google-chrome` (or
+`google-chrome-stable`) on `PATH` headless, so a box without a display works.
 
 ## Usage
 

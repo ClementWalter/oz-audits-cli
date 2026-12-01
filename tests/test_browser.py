@@ -28,16 +28,79 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 import oz_audits_cli as cli  # noqa: E402
 
 
-def test_launch_uses_installed_chrome():
-    launch = Mock()
-    cli._launch_browser(SimpleNamespace(chromium=SimpleNamespace(launch=launch)))
-    assert launch.call_args.kwargs == {"channel": "chrome", "headless": True}
+class LaunchRecorder:
+    """Stub of Playwright's `chromium` that records launch options, or fails like a missing Chrome."""
+
+    def __init__(self, error: Exception | None = None):
+        self.options: dict | None = None
+        self.error = error
+
+    def launch(self, **options):
+        self.options = options
+        if self.error:
+            raise self.error
+        return "browser"
 
 
-def test_missing_chrome_has_actionable_error():
-    launch = Mock(side_effect=cli.PlaywrightError("Executable doesn't exist"))
-    with pytest.raises(click.ClickException, match="Install Chrome"):
-        cli._launch_browser(SimpleNamespace(chromium=SimpleNamespace(launch=launch)))
+def launch_with(chromium: LaunchRecorder):
+    return cli._launch_browser(SimpleNamespace(chromium=chromium))
+
+
+@pytest.fixture
+def on_mac(monkeypatch):
+    monkeypatch.setattr(cli.sys, "platform", "darwin")
+
+
+@pytest.fixture
+def on_linux(monkeypatch):
+    monkeypatch.setattr(cli.sys, "platform", "linux")
+
+
+def test_mac_launches_chrome_channel_headless(on_mac):
+    chromium = LaunchRecorder()
+    launch_with(chromium)
+    assert chromium.options == {"channel": "chrome", "headless": True}
+
+
+def test_linux_launches_google_chrome_on_path_headless(on_linux, monkeypatch):
+    monkeypatch.setattr(cli.shutil, "which", lambda name: f"/usr/bin/{name}" if name == "google-chrome" else None)
+    chromium = LaunchRecorder()
+    launch_with(chromium)
+    assert chromium.options == {"executable_path": "/usr/bin/google-chrome", "headless": True}
+
+
+def test_linux_falls_back_to_google_chrome_stable(on_linux, monkeypatch):
+    monkeypatch.setattr(cli.shutil, "which", lambda name: "/usr/bin/gcs" if name == "google-chrome-stable" else None)
+    chromium = LaunchRecorder()
+    launch_with(chromium)
+    assert chromium.options["executable_path"] == "/usr/bin/gcs"
+
+
+def test_linux_without_chrome_uses_channel(on_linux, monkeypatch):
+    monkeypatch.setattr(cli.shutil, "which", lambda name: None)
+    chromium = LaunchRecorder()
+    launch_with(chromium)
+    assert chromium.options == {"channel": "chrome", "headless": True}
+
+
+def test_missing_chrome_on_linux_names_the_package(on_linux, monkeypatch):
+    monkeypatch.setattr(cli.shutil, "which", lambda name: None)
+    chromium = LaunchRecorder(cli.PlaywrightError("Chromium distribution 'chrome' is not found"))
+    with pytest.raises(click.ClickException, match="google-chrome-stable_current_amd64.deb"):
+        launch_with(chromium)
+
+
+def test_missing_chrome_on_linux_says_no_display_needed(on_linux, monkeypatch):
+    monkeypatch.setattr(cli.shutil, "which", lambda name: None)
+    chromium = LaunchRecorder(cli.PlaywrightError("Chromium distribution 'chrome' is not found"))
+    with pytest.raises(click.ClickException, match="no display is needed"):
+        launch_with(chromium)
+
+
+def test_missing_chrome_on_mac_names_applications(on_mac):
+    chromium = LaunchRecorder(cli.PlaywrightError("Executable doesn't exist"))
+    with pytest.raises(click.ClickException, match="/Applications"):
+        launch_with(chromium)
 
 
 @pytest.fixture
