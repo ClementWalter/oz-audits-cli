@@ -189,13 +189,14 @@ def _launch_browser(playwright):
 
 SESSION_EXPIRED_MESSAGE = (
     "Session expired: the audit site rejected the stored credentials. "
-    "Sign in again at https://audits.openzeppelin.com in Google Chrome, then retry. "
-    "In a terminal: run 'oz-audits login --browser chrome', then re-run this command."
+    "Sign in again at https://audits.openzeppelin.com in Google Chrome (or Dia), then retry. "
+    "In a terminal: run 'oz-audits login --browser chrome' (or dia), then re-run this command."
 )
 SIGN_IN_MESSAGE = (
     "Not signed in to OpenZeppelin Audits. Sign in at https://audits.openzeppelin.com in Google Chrome "
-    "on this computer, then retry: the session is read from Chrome. If macOS asks to allow access to "
-    "\"Chrome Safe Storage\", click Always Allow. In a terminal: 'oz-audits login --browser chrome --org <org>'."
+    "(or Dia) on this computer, then retry: the session is read from the browser. If macOS asks to allow "
+    "access to \"Chrome Safe Storage\" (or \"Dia Safe Storage\"), click Always Allow. "
+    "In a terminal: 'oz-audits login --browser chrome --org <org>'."
 )
 # Where a Claude Desktop user sets what `login --org` stores in a terminal.
 ORG_SETTING = "OZ_AUDITS_ORG"
@@ -232,16 +233,40 @@ def _check_page(page, auth_failures: list[str] | None = None) -> None:
         )
 
 
-def _chrome_cookie_header(cookie_file: str | None = None) -> str:
-    """Import only OZ cookies so unrelated browser credentials stay out of the vault."""
+# Cookie that carries the signed-in user; a store without a live one has no session to offer.
+SESSION_COOKIE = "__Secure-better-auth.session_token"
+# Browsers a session is read from, in order, with their cookie stores under $HOME on macOS.
+BROWSER_COOKIE_GLOBS = {
+    "chrome": ("Library/Application Support/Google/Chrome*/Default/Cookies",
+               "Library/Application Support/Google/Chrome*/Profile */Cookies"),
+    "dia": ("Library/Application Support/Dia/User Data/Default/Cookies",
+            "Library/Application Support/Dia/User Data/Profile */Cookies"),
+}
+BROWSER_NAMES = {"chrome": "Chrome", "dia": "Dia"}
+
+
+def _cookie_jar(browser: str, cookie_file: str | None):
+    """The browser's OZ cookie jar; Dia is a Chromium browser browser_cookie3 does not list."""
     import browser_cookie3
 
+    if browser == "dia":
+        return browser_cookie3.ChromiumBased(
+            browser="Dia", cookie_file=cookie_file, domain_name="audits.openzeppelin.com",
+            osx_cookies=[f"~/{g}" for g in BROWSER_COOKIE_GLOBS["dia"]],
+            os_crypt_name="chrome", osx_key_service="Dia Safe Storage", osx_key_user="Dia",
+        ).load()
+    return browser_cookie3.chrome(cookie_file=cookie_file, domain_name="audits.openzeppelin.com")
+
+
+def _browser_cookie_header(browser: str = "chrome", cookie_file: str | None = None) -> str:
+    """Import only OZ cookies so unrelated browser credentials stay out of the vault."""
+    name = BROWSER_NAMES[browser]
     try:
-        jar = browser_cookie3.chrome(cookie_file=cookie_file, domain_name="audits.openzeppelin.com")
+        jar = _cookie_jar(browser, cookie_file)
     except Exception as exc:
-        logger.debug("Chrome cookie import failed", exc_info=True)
+        logger.debug("%s cookie import failed", name, exc_info=True)
         raise click.ClickException(
-            "Could not read Chrome cookies. Unlock the browser credential store, "
+            f"Could not read {name} cookies. Unlock the browser credential store, "
             "or use 'login --cookie-stdin --org <org>' with a Cookie header from DevTools."
         ) from exc
     header = "; ".join(
@@ -250,36 +275,42 @@ def _chrome_cookie_header(cookie_file: str | None = None) -> str:
     )
     if not header:
         raise click.ClickException(
-            "No OZ cookies found in Chrome. Sign in at https://audits.openzeppelin.com, "
-            "then retry; use --cookie-file for another Chrome profile."
+            f"No OZ cookies found in {name}. Sign in at https://audits.openzeppelin.com, "
+            f"then retry; use --cookie-file for another {name} profile."
         )
     return header
 
 
-# Cookie stores browser_cookie3 reads on macOS; checked first because it asks the keychain before looking.
-CHROME_COOKIE_GLOBS = ("Library/Application Support/Google/Chrome*/Default/Cookies",
-                       "Library/Application Support/Google/Chrome*/Profile */Cookies")
+def _browser_session(exclude: str | None = None) -> str:
+    """The first browser's live OZ session other than `exclude`, or an error saying where to sign in.
 
-
-def _chrome_session() -> str:
-    """Chrome's current OZ cookies, or an error saying where to sign in."""
-    if sys.platform == "darwin" and not any(any(Path.home().glob(g)) for g in CHROME_COOKIE_GLOBS):
-        raise click.ClickException(SIGN_IN_MESSAGE)
-    try:
-        return _chrome_cookie_header()
-    except click.ClickException as exc:
-        logger.debug("No Chrome session: %s", exc.message)
-        raise click.ClickException(SIGN_IN_MESSAGE) from exc
+    On macOS a browser without a cookie store is skipped before browser_cookie3 asks the keychain.
+    Dia exists only on macOS.
+    """
+    for browser, globs in BROWSER_COOKIE_GLOBS.items():
+        if sys.platform == "darwin":
+            if not any(any(Path.home().glob(g)) for g in globs):
+                continue
+        elif browser != "chrome":
+            continue
+        try:
+            header = _browser_cookie_header(browser)
+        except click.ClickException as exc:
+            logger.debug("No %s session: %s", BROWSER_NAMES[browser], exc.message)
+            continue
+        if f"{SESSION_COOKIE}=" in header and header != exclude:
+            return header
+    raise click.ClickException(SIGN_IN_MESSAGE)
 
 
 def with_session(config: dict, run):
-    """`run(cookie)` with the saved session, else Chrome's; an expired one is retried once with Chrome's.
+    """`run(cookie)` with the saved session, else the browser's; an expired one is retried once with the browser's.
 
     The cookie that worked is saved for later runs; one that did not never replaces the saved one.
     """
     cookie = config.get("cookie", "")
     if not cookie:
-        cookie = _chrome_session()
+        cookie = _browser_session()
         result = run(cookie)
         save_config({**config, "cookie": cookie})
         return result
@@ -289,11 +320,9 @@ def with_session(config: dict, run):
         if exc.message != SESSION_EXPIRED_MESSAGE:
             raise
         try:
-            fresh = _chrome_cookie_header()
+            fresh = _browser_session(exclude=cookie)
         except click.ClickException:
             raise exc from None
-        if fresh == cookie:
-            raise
         result = run(fresh)
         save_config({**config, "cookie": fresh})
         return result
@@ -427,11 +456,11 @@ def _require_org(config: dict) -> str:
     return org
 
 
-@cli.command(epilog="\b\nExamples:\n  oz-audits login --browser chrome --org your-org\n  oz-audits login --cookie-stdin --org your-org < cookie.txt")
+@cli.command(epilog="\b\nExamples:\n  oz-audits login --browser chrome --org your-org\n  oz-audits login --browser dia --org your-org\n  oz-audits login --cookie-stdin --org your-org < cookie.txt")
 @click.option("--cookie-stdin", is_flag=True, help="Read the Cookie header from stdin without echoing it.")
 @click.option("--org", default=None, help="Organization slug, e.g. your-org.")
-@click.option("--browser", type=click.Choice(["chrome"]), help="Import the signed-in Chrome session.")
-@click.option("--cookie-file", type=click.Path(exists=True, dir_okay=False), help="Chrome Cookies database for a specific profile; requires --browser chrome.")
+@click.option("--browser", type=click.Choice(list(BROWSER_COOKIE_GLOBS)), help="Import the signed-in session of this browser.")
+@click.option("--cookie-file", type=click.Path(exists=True, dir_okay=False), help="Cookies database of a specific profile of --browser; requires --browser.")
 def login(cookie_stdin: bool, org: str | None, browser: str | None, cookie_file: str | None):
     """Store browser cookies and organization slug for authentication.
 
@@ -446,12 +475,12 @@ def login(cookie_stdin: bool, org: str | None, browser: str | None, cookie_file:
          e.g. the "<org>" in audits.openzeppelin.com/<org>)
     """
     if cookie_stdin and browser:
-        raise click.UsageError("Choose either --browser chrome or --cookie-stdin.")
+        raise click.UsageError("Choose either --browser or --cookie-stdin.")
     if cookie_file and not browser:
-        raise click.UsageError("--cookie-file requires --browser chrome.")
+        raise click.UsageError("--cookie-file requires --browser.")
     config = load_config()
     if (cookie_stdin or browser) and not (org or config.get("org")):
-        raise click.ClickException("Provide --org with --cookie-stdin or --browser chrome.")
+        raise click.ClickException("Provide --org with --cookie-stdin or --browser.")
 
     console.print("[bold]OpenZeppelin Audits CLI — Login[/]\n")
     if not (cookie_stdin or browser):
@@ -465,7 +494,7 @@ def login(cookie_stdin: bool, org: str | None, browser: str | None, cookie_file:
         )
 
     if browser:
-        cookie = _chrome_cookie_header(cookie_file)
+        cookie = _browser_cookie_header(browser, cookie_file)
     elif cookie_stdin:
         cookie = sys.stdin.read().strip()
     else:
@@ -474,7 +503,7 @@ def login(cookie_stdin: bool, org: str | None, browser: str | None, cookie_file:
             show_default=False, hide_input=True,
         )
     if not cookie.strip():
-        raise click.ClickException("Cookie header is empty; copy it from your signed-in Chrome session.")
+        raise click.ClickException("Cookie header is empty; copy it from your signed-in browser session.")
 
     existing_org = config.get("org", "")
     org = org or existing_org or click.prompt(

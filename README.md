@@ -4,7 +4,7 @@
 
 Read OpenZeppelin audit reports on `audits.openzeppelin.com` and submit official
 responses to their issues, from the terminal. It renders the site in a headless
-installed Chrome with the session cookies of your signed-in Chrome.
+installed Chrome with the session cookies of your signed-in Chrome or Dia.
 
 ## Install
 
@@ -20,6 +20,7 @@ installed. On Linux the CLI launches the `google-chrome` (or
 
 ```bash
 oz-audits login --browser chrome --org <org>     # import the signed-in Chrome session
+oz-audits login --browser dia --org <org>        # or the signed-in Dia session
 oz-audits ls                                     # audits on the org page
 oz-audits read <url-or-path> -o audit.txt        # rendered page text
 oz-audits links <url-or-path>                    # internal links; on <audit>/issues, the issue paths

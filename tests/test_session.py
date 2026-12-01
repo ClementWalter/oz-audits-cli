@@ -36,19 +36,24 @@ def saved(monkeypatch):
 
 @pytest.fixture
 def chrome(monkeypatch, tmp_path):
-    """Make Chrome hold `header`, or no OZ session when it is None."""
-    store = tmp_path / "Library/Application Support/Google/Chrome/Default/Cookies"
-    store.parent.mkdir(parents=True)
-    store.touch()
+    """Make Chrome hold `header` and Dia hold `dia`; None means no OZ session in that browser."""
+    monkeypatch.setattr(cli.sys, "platform", "darwin")
     monkeypatch.setattr(cli.Path, "home", lambda: tmp_path)
 
-    def install(header: str | None):
-        def read(cookie_file=None):
-            if header is None:
-                raise click.ClickException("No OZ cookies found in Chrome.")
-            return header
+    def install(header: str | None, dia: str | None = None):
+        headers = {"chrome": header, "dia": dia}
+        for browser, held in headers.items():
+            if held is not None:
+                store = tmp_path / cli.BROWSER_COOKIE_GLOBS[browser][0].replace("Chrome*", "Chrome")
+                store.parent.mkdir(parents=True, exist_ok=True)
+                store.touch()
 
-        monkeypatch.setattr(cli, "_chrome_cookie_header", read)
+        def read(browser="chrome", cookie_file=None):
+            if headers[browser] is None:
+                raise click.ClickException(f"No OZ cookies found in {browser}.")
+            return headers[browser]
+
+        monkeypatch.setattr(cli, "_browser_cookie_header", read)
 
     return install
 
@@ -65,25 +70,25 @@ def expired_unless(good: str):
 
 
 def test_saved_session_is_used(saved, chrome):
-    chrome("session=chrome")
-    assert cli.with_session({"cookie": "session=saved"}, lambda cookie: cookie) == "session=saved"
+    chrome("__Secure-better-auth.session_token=chrome")
+    assert cli.with_session({"cookie": "__Secure-better-auth.session_token=saved"}, lambda cookie: cookie) == "__Secure-better-auth.session_token=saved"
 
 
 def test_missing_session_is_read_from_chrome(saved, chrome):
-    chrome("session=chrome")
-    assert cli.with_session({}, lambda cookie: cookie) == "session=chrome"
+    chrome("__Secure-better-auth.session_token=chrome")
+    assert cli.with_session({}, lambda cookie: cookie) == "__Secure-better-auth.session_token=chrome"
 
 
 def test_chrome_session_is_saved_after_it_works(saved, chrome):
-    chrome("session=chrome")
+    chrome("__Secure-better-auth.session_token=chrome")
     cli.with_session({"org": "example"}, lambda cookie: cookie)
-    assert saved == [{"org": "example", "cookie": "session=chrome"}]
+    assert saved == [{"org": "example", "cookie": "__Secure-better-auth.session_token=chrome"}]
 
 
 def test_chrome_session_that_fails_is_not_saved(saved, chrome):
-    chrome("session=chrome")
+    chrome("__Secure-better-auth.session_token=chrome")
     with pytest.raises(click.ClickException):
-        cli.with_session({}, expired_unless("session=other"))
+        cli.with_session({}, expired_unless("__Secure-better-auth.session_token=other"))
     assert saved == []
 
 
@@ -93,42 +98,58 @@ def test_no_session_anywhere_says_where_to_sign_in(saved, chrome):
         cli.with_session({}, lambda cookie: cookie)
 
 
-def test_no_chrome_profile_skips_the_keychain(monkeypatch, tmp_path):
+def test_no_browser_profile_skips_the_keychain(monkeypatch, tmp_path):
     monkeypatch.setattr(cli.sys, "platform", "darwin")
     monkeypatch.setattr(cli.Path, "home", lambda: tmp_path)
-    monkeypatch.setattr(cli, "_chrome_cookie_header", Mock(side_effect=AssertionError("must not ask the keychain")))
+    monkeypatch.setattr(cli, "_browser_cookie_header", Mock(side_effect=AssertionError("must not ask the keychain")))
     with pytest.raises(click.ClickException, match="Not signed in"):
-        cli._chrome_session()
+        cli._browser_session()
 
 
 def test_expired_saved_session_is_retried_with_chrome(saved, chrome):
-    chrome("session=fresh")
-    assert cli.with_session({"cookie": "session=old"}, expired_unless("session=fresh")) == "page read with session=fresh"
+    chrome("__Secure-better-auth.session_token=fresh")
+    assert cli.with_session({"cookie": "__Secure-better-auth.session_token=old"}, expired_unless("__Secure-better-auth.session_token=fresh")) == "page read with __Secure-better-auth.session_token=fresh"
 
 
 def test_fresh_chrome_session_replaces_the_expired_one(saved, chrome):
-    chrome("session=fresh")
-    cli.with_session({"cookie": "session=old"}, expired_unless("session=fresh"))
-    assert saved == [{"cookie": "session=fresh"}]
+    chrome("__Secure-better-auth.session_token=fresh")
+    cli.with_session({"cookie": "__Secure-better-auth.session_token=old"}, expired_unless("__Secure-better-auth.session_token=fresh"))
+    assert saved == [{"cookie": "__Secure-better-auth.session_token=fresh"}]
 
 
 def test_expired_session_also_stale_in_chrome_is_reported(saved, chrome):
-    chrome("session=old")
+    chrome("__Secure-better-auth.session_token=old")
     with pytest.raises(click.ClickException, match="Session expired"):
-        cli.with_session({"cookie": "session=old"}, expired_unless("session=fresh"))
+        cli.with_session({"cookie": "__Secure-better-auth.session_token=old"}, expired_unless("__Secure-better-auth.session_token=fresh"))
 
 
 def test_expired_session_without_chrome_is_reported(saved, chrome):
     chrome(None)
     with pytest.raises(click.ClickException, match="Session expired"):
-        cli.with_session({"cookie": "session=old"}, expired_unless("session=fresh"))
+        cli.with_session({"cookie": "__Secure-better-auth.session_token=old"}, expired_unless("__Secure-better-auth.session_token=fresh"))
+
+
+def test_missing_session_is_read_from_dia(saved, chrome):
+    chrome(None, dia="__Secure-better-auth.session_token=dia")
+    assert cli.with_session({}, lambda cookie: cookie) == "__Secure-better-auth.session_token=dia"
+
+
+def test_chrome_without_a_live_session_token_falls_back_to_dia(saved, chrome):
+    chrome("cookie_consent=1", dia="__Secure-better-auth.session_token=dia")
+    assert cli.with_session({}, lambda cookie: cookie) == "__Secure-better-auth.session_token=dia"
+
+
+def test_expired_session_also_stale_in_chrome_is_retried_with_dia(saved, chrome):
+    old, fresh = "__Secure-better-auth.session_token=old", "__Secure-better-auth.session_token=fresh"
+    chrome(old, dia=fresh)
+    assert cli.with_session({"cookie": old}, expired_unless(fresh)) == f"page read with {fresh}"
 
 
 def test_other_page_errors_are_not_retried(saved, chrome):
-    chrome("session=fresh")
+    chrome("__Secure-better-auth.session_token=fresh")
     run = Mock(side_effect=click.ClickException("This page couldn’t load"))
     with pytest.raises(click.ClickException):
-        cli.with_session({"cookie": "session=old"}, run)
+        cli.with_session({"cookie": "__Secure-better-auth.session_token=old"}, run)
     assert run.call_count == 1
 
 

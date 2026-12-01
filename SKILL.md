@@ -41,12 +41,13 @@ sections. Do not scrape `oz-audits html` for issue paths.
 ## Authentication
 
 ```bash
-# Sign in at https://audits.openzeppelin.com in Chrome first, then import it.
+# Sign in at https://audits.openzeppelin.com in Chrome (or Dia) first, then import it.
 oz-audits login --browser chrome --org your-org
+oz-audits login --browser dia --org your-org
 ```
 
 Use the organization slug from the signed-in URL. An existing configured slug
-can be reused without `--org`. For another Chrome profile, pass `--cookie-file`
+can be reused without `--org`. For another browser profile, pass `--cookie-file`
 with that profile's Cookies database. Login validates the imported session
 before saving; an invalid session leaves stored credentials untouched.
 
@@ -55,9 +56,10 @@ or `login --cookie-stdin --org your-org` reads it from stdin. Never put cookies
 in command arguments or logs. Login does not complete the website's sign-in
 flow.
 
-`login` is optional when Chrome is signed in: a page command with no stored
-session reads Chrome's default profile, and one whose stored session expired
-retries once with Chrome's current session; the session that worked is saved.
+`login` is optional when Chrome or Dia is signed in: a page command with no
+stored session reads the first of Chrome, then Dia, holding a live session
+cookie, and one whose stored session expired retries once with a different
+browser session; the session that worked is saved.
 `$OZ_AUDITS_ORG` (the Claude Desktop extension's Organization setting) wins over
 the stored slug. `remove` without `--yes` and without a terminal is a dry run.
 
@@ -194,8 +196,9 @@ oz-audits submit /<org>/<audit-slug>/issue/<issue-slug> \
 
 - `Session expired: the audit site rejected the stored credentials`: the site
   redirected to sign-in or its API answered 401/403. Sign in at
-  https://audits.openzeppelin.com in Chrome and re-run the command (it retries
-  with Chrome's session), or run `oz-audits login --browser chrome`.
+  https://audits.openzeppelin.com in Chrome or Dia and re-run the command (it
+  retries with the browser's session), or run `oz-audits login --browser chrome`
+  (or `dia`).
 - `This page couldn’t load` with a valid session: not an auth problem. Check
   the audit path and open the same page in signed-in Chrome.
 - Missing Chrome produces an installation error naming the platform's install
@@ -204,12 +207,12 @@ oz-audits submit /<org>/<audit-slug>/issue/<issue-slug> \
 - `submit` and `edit` send for real unless `--dry-run`; always preview first and
   show the user the screenshot. An issue that already has a response has no
   submit button: use `edit`, which the error names. `remove` asks for confirmation unless `-y`.
-- Never put cookies in command arguments or logs; use `--browser chrome` or
+- Never put cookies in command arguments or logs; use `--browser chrome|dia` or
   `--cookie-stdin`.
 
 ### Key details
 
-- **Auth**: OZ cookies imported from Chrome, or a Cookie header from DevTools
+- **Auth**: OZ cookies imported from Chrome or Dia, or a Cookie header from DevTools
 - **Config**: `~/.config/oz-audits/config.json` (keys: `cookie`, `org`)
 - **Base URL**: `https://audits.openzeppelin.com`
 - **Validation**: Login validates by fetching `/<org>` and checking for a sign-in
