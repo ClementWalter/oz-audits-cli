@@ -145,16 +145,45 @@ def _parse_cookie_header(cookie_str: str) -> list[dict]:
 # -- Browser helpers ----------------------------------------------------------
 
 
+# Linux Chrome packages put these launchers on PATH; the binary need not live at /opt/google/chrome.
+LINUX_CHROME_NAMES = ("google-chrome", "google-chrome-stable")
+CHROME_INSTALL_HINTS = {
+    "linux": (
+        "Install Google Chrome (Debian/Ubuntu: 'wget https://dl.google.com/linux/direct/"
+        "google-chrome-stable_current_amd64.deb && sudo apt install -y ./google-chrome-stable_current_amd64.deb'), "
+        "check 'google-chrome --version', then retry. It runs headless: no display is needed."
+    ),
+    "darwin": "Install Google Chrome from https://www.google.com/chrome into /Applications, then retry.",
+}
+
+
+def _chrome_launch_options() -> dict:
+    """Headless installed Chrome: Playwright's `chrome` channel, or on Linux the `google-chrome` on PATH."""
+    options = {"channel": "chrome", "headless": True}
+    if sys.platform.startswith("linux"):
+        executable = next(filter(None, map(shutil.which, LINUX_CHROME_NAMES)), None)
+        if executable:
+            options = {"executable_path": executable, "headless": True}
+    return options
+
+
+def _chrome_install_hint() -> str:
+    """The install step for this platform's Chrome."""
+    platform = "linux" if sys.platform.startswith("linux") else sys.platform
+    return CHROME_INSTALL_HINTS.get(platform, "Install Google Chrome, then retry.")
+
+
 def _launch_browser(playwright):
     """Use installed Chrome independently of Playwright's browser cache."""
     logger.info("Launching Chrome…")
+    options = _chrome_launch_options()
+    logger.debug("Chrome launch options: %s", options)
     try:
-        return playwright.chromium.launch(channel="chrome", headless=True)
+        return playwright.chromium.launch(**options)
     except PlaywrightError as exc:
         logger.debug("Chrome launch failed", exc_info=True)
         raise click.ClickException(
-            "Could not launch Google Chrome. Install Chrome, then retry. "
-            "Use --verbose for browser diagnostics."
+            f"Could not launch Google Chrome. {_chrome_install_hint()} Use --verbose for browser diagnostics."
         ) from exc
 
 
