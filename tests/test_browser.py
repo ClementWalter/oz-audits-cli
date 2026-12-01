@@ -145,22 +145,41 @@ def test_chrome_import_filters_unrelated_domains(monkeypatch):
     jar.set_cookie(Cookie(0, "session", "oz", None, False, "audits.openzeppelin.com", True, False, "/", True, True, None, False, None, None, {}))
     jar.set_cookie(Cookie(0, "session", "other", None, False, "fakeaudits.openzeppelin.com", True, False, "/", True, True, None, False, None, None, {}))
     monkeypatch.setattr(browser_cookie3, "chrome", lambda **kwargs: jar)
-    assert cli._chrome_cookie_header() == "session=oz"
+    assert cli._browser_cookie_header() == "session=oz"
 
 
 def test_chrome_import_failure_is_actionable(monkeypatch):
     import browser_cookie3
     monkeypatch.setattr(browser_cookie3, "chrome", Mock(side_effect=RuntimeError("Keychain locked")))
     with pytest.raises(click.ClickException, match="Could not read Chrome cookies"):
-        cli._chrome_cookie_header()
+        cli._browser_cookie_header()
 
 
 def test_browser_login_validates_imported_cookies(monkeypatch, login_dependencies):
-    monkeypatch.setattr(cli, "_chrome_cookie_header", lambda path: "session=chrome")
+    monkeypatch.setattr(cli, "_browser_cookie_header", lambda browser, path: "session=chrome")
     fetch = Mock()
     monkeypatch.setattr(cli, "fetch_page", fetch)
     CliRunner().invoke(cli.cli, ["login", "--browser", "chrome", "--org", "example"])
     assert fetch.call_args.args == ("session=chrome", "/example")
+
+
+def test_dia_login_imports_the_dia_session(monkeypatch, login_dependencies):
+    asked = []
+    monkeypatch.setattr(cli, "_browser_cookie_header", lambda browser, path: asked.append(browser) or "session=dia")
+    monkeypatch.setattr(cli, "fetch_page", Mock())
+    CliRunner().invoke(cli.cli, ["login", "--browser", "dia", "--org", "example"])
+    assert asked == ["dia"]
+
+
+def test_dia_cookies_are_unlocked_with_the_dia_keychain_item(monkeypatch, tmp_path):
+    import browser_cookie3
+    asked = []
+    monkeypatch.setattr(browser_cookie3.sys, "platform", "darwin")
+    monkeypatch.setattr(browser_cookie3, "_get_osx_keychain_password",
+                        lambda service, user: asked.append((service, user)) or "stub")
+    monkeypatch.setattr(browser_cookie3.ChromiumBased, "load", lambda self: CookieJar())
+    cli._cookie_jar("dia", str(tmp_path / "Cookies"))
+    assert asked == [("Dia Safe Storage", "Dia")]
 
 
 @pytest.mark.parametrize("arguments", [
